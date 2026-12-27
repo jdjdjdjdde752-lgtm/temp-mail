@@ -22,7 +22,7 @@ func card<V: View>(@ViewBuilder _ content: () -> V) -> some View {
 struct HomeView: View {
     @EnvironmentObject var store: MailStore
     @AppStorage("providerChoice") private var providerChoice: ProviderChoice = .auto
-    @AppStorage("autoRefresh") private var autoRefresh = true
+    @AppStorage("autoRefresh") private var autoRefresh = false
     @State private var customPrefix = ""
     @State private var copied = false
     @State private var copiedCode = ""
@@ -144,7 +144,7 @@ struct HomeView: View {
                         .foregroundStyle(.red)
                 }
                 Spacer()
-                Text(autoRefresh ? "每5秒自动刷新" : "自动刷新已关")
+                Text(autoRefresh ? "每5秒自动刷新" : "手动刷新")
                     .font(.caption).foregroundStyle(.secondary)
                 Button {
                     Task { await store.refresh() }
@@ -356,7 +356,7 @@ struct SettingsView: View {
     @EnvironmentObject var store: MailStore
     @AppStorage("themeMode") private var themeMode: ThemeMode = .system
     @AppStorage("providerChoice") private var providerChoice: ProviderChoice = .auto
-    @AppStorage("autoRefresh") private var autoRefresh = true
+    @AppStorage("autoRefresh") private var autoRefresh = false
     @State private var confirmClear = false
 
     var body: some View {
