@@ -1,0 +1,42 @@
+name: Build IPA
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Generate project
+        run: xcodegen generate
+      - name: Build unsigned app
+        run: |
+          xcodebuild -project TempMail.xcodeproj -scheme TempMail \
+            -configuration Release -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGNING_IDENTITY="" \
+            build
+      - name: Package IPA
+        run: |
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/TempMail.app Payload/
+          zip -r TempMail.ipa Payload
+          ls -lh TempMail.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TempMail-ipa
+          path: TempMail.ipa
+      - name: Publish Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_type == 'tag' && github.ref_name || format('build-{0}', github.run_number) }}
+          name: 临时邮箱 IPA ${{ github.run_number }}
+          files: TempMail.ipa
+          body: |
+            未签名 IPA，需用 AltStore / SideStore / 爱思助手自签后安装（免费 Apple ID 7 天续签）。
+            要求 iOS 26 或更高（液态玻璃 UI）。
