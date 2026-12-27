@@ -258,7 +258,8 @@ struct HomeView: View {
     }
 
     func remainingText(_ box: MailboxRecord) -> String {
-        let secs = Int(box.expiresAt - now.timeIntervalSince1970)
+        let diff = box.expiresAt - now.timeIntervalSince1970
+        let secs = diff.isFinite ? Int(min(max(diff, 0), 86400 * 365)) : 0
         if secs <= 0 { return "0分钟" }
         if secs >= 3600 { return "\(secs / 3600)小时\((secs % 3600) / 60)分" }
         return "\(max(1, secs / 60))分钟"
@@ -328,16 +329,20 @@ struct MailDetailView: View {
         .task {
             if let item = store.mails.first(where: { $0.id == mailID }) {
                 detail = await store.loadBody(for: item)
+            } else {
+                detail = MailItem(id: mailID, from: "", subject: "邮件已不在收件箱", excerpt: "", dateText: "", timestamp: 0, isRead: true, body: "这封邮件可能已过期或被刷新掉，返回收件箱重新打开。", bodyLoaded: true)
             }
         }
     }
 
     func highlighted(_ text: String, code: String?) -> AttributedString {
-        let body = text.isEmpty ? "（无正文）" : text
+        let body = text.isEmpty ? "（无正文）" : String(text.prefix(30000))
         guard let code, !code.isEmpty, body.contains(code) else { return AttributedString(body) }
         var result = AttributedString()
         var rest = body[...]
-        while let range = rest.range(of: code) {
+        var guardCount = 0
+        while guardCount < 50, let range = rest.range(of: code) {
+            guardCount += 1
             result += AttributedString(String(rest[..<range.lowerBound]))
             var piece = AttributedString(code)
             piece.foregroundColor = .orange
@@ -406,7 +411,7 @@ struct SettingsView: View {
                     }
                     card {
                         Text("关于").font(.headline)
-                        HStack { Text("版本"); Spacer(); Text("1.0.0").foregroundStyle(.secondary) }
+                        HStack { Text("版本"); Spacer(); Text("1.0.3").foregroundStyle(.secondary) }
                         Text("临时邮箱数据源：Guerrilla Mail 公开 API（主），mail.tm（备用）。临时邮箱是公开的一次性地址，邮件可能被他人看到、地址易被网站封禁，重要账号请勿绑定。Guerrilla 地址约 1 小时过期，过期后点「换一个」重新生成。")
                             .font(.caption).foregroundStyle(.secondary)
                     }

@@ -41,6 +41,8 @@ enum ProviderChoice: String, CaseIterable {
 
 enum CodeFinder {
     static func find(in text: String) -> String? {
+        let text = String(text.prefix(20000))
+        guard !text.isEmpty else { return nil }
         // 优先找「验证码/code/OTP」附近的 4-8 位数字，其次任意独立 4-8 位数字
         let patterns = [
             "(?:验证码|校验码|动态码|code|otp|pin)[^0-9]{0,12}([0-9]{4,8})",
@@ -61,7 +63,7 @@ enum CodeFinder {
 
 enum HTMLText {
     static func plain(_ html: String) -> String {
-        var s = html
+        var s = String(html.prefix(100000))
         s = s.replacingOccurrences(of: "(?i)<br[^>]*>", with: "\n", options: .regularExpression)
         s = s.replacingOccurrences(of: "(?i)</(p|div|tr|li|h[1-6])>", with: "\n", options: .regularExpression)
         s = s.replacingOccurrences(of: "(?i)<(script|style)[^>]*>[\\s\\S]*?</\\1>", with: "", options: .regularExpression)
@@ -76,6 +78,10 @@ enum HTMLText {
 }
 
 // MARK: - 网络
+
+func q(_ v: String) -> String {
+    v.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? v
+}
 
 enum Fetcher {
     static func get(_ urlString: String, headers: [String: String] = [:]) async throws -> [String: Any] {
@@ -144,7 +150,8 @@ final class MailStore: ObservableObject {
     private func loadHistory() {
         if let data = UserDefaults.standard.data(forKey: historyKey),
            let list = try? JSONDecoder().decode([MailboxRecord].self, from: data) {
-            history = list
+            var seen = Set<String>()
+            history = list.filter { seen.insert($0.address).inserted && $0.expiresAt.isFinite }
         }
     }
 
@@ -224,7 +231,7 @@ final class MailStore: ObservableObject {
         defer { loading = false }
         if box.provider == "guerrilla" {
             do {
-                let obj = try await Fetcher.get("https://api.guerrillamail.com/ajax.php?f=set_email_user&email_user=\(clean)&sid_token=\(box.sidToken)")
+                let obj = try await Fetcher.get("https://api.guerrillamail.com/ajax.php?f=set_email_user&email_user=\(q(clean))&sid_token=\(q(box.sidToken))")
                 if let addr = obj["email_addr"] as? String, !addr.isEmpty {
                     var rec = box
                     rec.address = addr
@@ -254,7 +261,7 @@ final class MailStore: ObservableObject {
         }
         let clean = prefix.lowercased().filter { $0.isLetter || $0.isNumber || $0 == "." || $0 == "_" || $0 == "-" }
         if clean.count >= 3 {
-            if let o2 = try? await Fetcher.get("https://api.guerrillamail.com/ajax.php?f=set_email_user&email_user=\(clean)&sid_token=\(sid)"),
+            if let o2 = try? await Fetcher.get("https://api.guerrillamail.com/ajax.php?f=set_email_user&email_user=\(q(clean))&sid_token=\(q(sid))"),
                let a2 = o2["email_addr"] as? String, !a2.isEmpty {
                 addr = a2
             }
@@ -265,24 +272,31 @@ final class MailStore: ObservableObject {
     }
 
     private func guerrillaFetch(_ box: MailboxRecord) async throws -> [MailItem] {
-        let obj = try await Fetcher.get("https://api.guerrillamail.com/ajax.php?f=check_email&sid_token=\(box.sidToken)&seq=0")
+        let obj = try await Fetcher.get("https://api.guerrillamail.com/ajax.php?f=check_email&sid_token=\(q(box.sidToken))&seq=0")
         let list = obj["list"] as? [[String: Any]] ?? []
-        return list.map { m in
-            MailItem(
-                id: "g-\(m["mail_id"] as? Int ?? 0)",
+        var seen = Set<String>()
+        return list.compactMap { m in
+            let rawID: String
+            if let v = m["mail_id"] as? String, !v.isEmpty { rawID = v }
+            else if let v = m["mail_id"] as? NSNumber { rawID = v.stringValue }
+            else { rawID = UUID().uuidString }
+            let mid = "g-" + rawID
+            guard seen.insert(mid).inserted else { return nil }
+            return MailItem(
+                id: mid,
                 from: m["mail_from"] as? String ?? "",
                 subject: HTMLText.plain(m["mail_subject"] as? String ?? "(无主题)"),
                 excerpt: HTMLText.plain(m["mail_excerpt"] as? String ?? ""),
                 dateText: m["mail_date"] as? String ?? "",
                 timestamp: (m["mail_timestamp"] as? NSNumber)?.doubleValue ?? 0,
-                isRead: (m["mail_read"] as? Int ?? 0) != 0
+                isRead: ((m["mail_read"] as? NSNumber)?.intValue ?? 0) != 0
             )
         }.sorted { $0.timestamp > $1.timestamp }
     }
 
     private func guerrillaBody(_ box: MailboxRecord, mailID: String) async throws -> String {
         let num = mailID.replacingOccurrences(of: "g-", with: "")
-        let obj = try await Fetcher.get("https://api.guerrillamail.com/ajax.php?f=fetch_email&sid_token=\(box.sidToken)&email_id=\(num)")
+        let obj = try await Fetcher.get("https://api.guerrillamail.com/ajax.php?f=fetch_email&sid_token=\(q(box.sidToken))&email_id=\(q(num))")
         return HTMLText.plain(obj["mail_body"] as? String ?? obj["mail_excerpt"] as? String ?? "")
     }
 
@@ -308,10 +322,13 @@ final class MailStore: ObservableObject {
         let obj = try await Fetcher.get("https://api.mail.tm/messages",
                                         headers: ["Authorization": "Bearer \(box.sidToken)"])
         let members = obj["hydra:member"] as? [[String: Any]] ?? []
-        return members.map { m in
+        var seen = Set<String>()
+        return members.compactMap { m in
+            let mid = "m-" + ((m["id"] as? String) ?? UUID().uuidString)
+            guard seen.insert(mid).inserted else { return nil }
             let from = (m["from"] as? [String: Any])?["address"] as? String ?? ""
             return MailItem(
-                id: "m-\(m["id"] as? String ?? UUID().uuidString)",
+                id: mid,
                 from: from,
                 subject: m["subject"] as? String ?? "(无主题)",
                 excerpt: m["intro"] as? String ?? "",
@@ -324,7 +341,7 @@ final class MailStore: ObservableObject {
 
     private func mailtmBody(_ box: MailboxRecord, mailID: String) async throws -> String {
         let raw = mailID.replacingOccurrences(of: "m-", with: "")
-        let obj = try await Fetcher.get("https://api.mail.tm/messages/\(raw)",
+        let obj = try await Fetcher.get("https://api.mail.tm/messages/\(q(raw))",
                                         headers: ["Authorization": "Bearer \(box.sidToken)"])
         if let text = obj["text"] as? String, !text.isEmpty { return text }
         if let html = obj["html"] as? [String], let first = html.first { return HTMLText.plain(first) }
@@ -333,8 +350,11 @@ final class MailStore: ObservableObject {
 
     // MARK: 刷新 / 读信
 
+    private var refreshing = false
     func refresh() async {
-        guard let box = mailbox else { return }
+        guard let box = mailbox, !refreshing else { return }
+        refreshing = true
+        defer { refreshing = false }
         do {
             let fetched = box.provider == "guerrilla" ? try await guerrillaFetch(box) : try await mailtmFetch(box)
             let fetchedIDs = Set(fetched.map(\.id))
@@ -346,7 +366,7 @@ final class MailStore: ObservableObject {
                 }
             }
             // 保留已加载正文与本地已读状态
-            let oldByID = Dictionary(uniqueKeysWithValues: mails.map { ($0.id, $0) })
+            let oldByID = Dictionary(mails.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
             mails = fetched.map { item in
                 var it = item
                 if let old = oldByID[item.id] {
