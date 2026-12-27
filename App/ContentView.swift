@@ -179,7 +179,7 @@ struct HomeView: View {
         HStack(alignment: .top, spacing: 10) {
             ZStack(alignment: .topTrailing) {
                 Image(systemName: mail.isRead ? "envelope.open" : "envelope.fill")
-                    .foregroundStyle(mail.isRead ? .secondary : .blue)
+                    .foregroundStyle(mail.isRead ? Color.secondary : Color.blue)
                     .font(.title3)
                 if store.newMailIDs.contains(mail.id) || !mail.isRead {
                     Circle().fill(.red).frame(width: 9, height: 9).offset(x: 4, y: -4)
