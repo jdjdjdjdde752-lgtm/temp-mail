@@ -411,7 +411,7 @@ struct SettingsView: View {
                     }
                     card {
                         Text("关于").font(.headline)
-                        HStack { Text("版本"); Spacer(); Text("1.0.4").foregroundStyle(.secondary) }
+                        HStack { Text("版本"); Spacer(); Text("1.0.5").foregroundStyle(.secondary) }
                         Text("临时邮箱数据源：Guerrilla Mail 公开 API（主），mail.tm（备用）。临时邮箱是公开的一次性地址，邮件可能被他人看到、地址易被网站封禁，重要账号请勿绑定。Guerrilla 地址约 1 小时过期，过期后点「换一个」重新生成。")
                             .font(.caption).foregroundStyle(.secondary)
                     }
