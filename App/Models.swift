@@ -28,11 +28,53 @@ struct MailboxRecord: Codable, Identifiable, Equatable {
 
 enum ProviderChoice: String, CaseIterable {
     case auto, guerrilla, mailtm
-    var label: String {
+    func label(_ l: L10n) -> String {
         switch self {
-        case .auto: return "自动"
+        case .auto: return l.auto
         case .guerrilla: return "Guerrilla"
         case .mailtm: return "mail.tm"
+        }
+    }
+}
+
+
+// MARK: - 状态文案（按语言渲染，邮件原文不翻译）
+
+enum MailStatus: Equatable {
+    case generating, restored, switchedExpired, switched, generatedWaiting
+    case prefixTooShort, customPrefixApplied, renameTaken, renameRetry
+    case generateFailed, providerFailedRetry(String), expiredSuggestNew
+    case inboxEmpty, mailCount(Int), refreshFailed
+
+    func text(_ l: L10n) -> String {
+        switch self {
+        case .generating: return l.statusGenerating
+        case .restored: return l.statusRestored
+        case .switchedExpired: return l.statusSwitchedExpired
+        case .switched: return l.statusSwitched
+        case .generatedWaiting: return l.statusGeneratedWaiting
+        case .prefixTooShort: return l.statusPrefixTooShort
+        case .customPrefixApplied: return l.statusCustomPrefixApplied
+        case .renameTaken: return l.statusRenameTaken
+        case .renameRetry: return l.statusRenameRetry
+        case .generateFailed: return l.statusGenerateFailed
+        case .providerFailedRetry(let name): return l.statusProviderFailedRetry(name)
+        case .expiredSuggestNew: return l.statusExpiredSuggestNew
+        case .inboxEmpty: return l.statusInboxEmpty
+        case .mailCount(let n): return l.statusMailCount(n)
+        case .refreshFailed: return l.statusRefreshFailed
+        }
+    }
+}
+
+enum SourceNote: Equatable {
+    case none, guerrilla, mailtm, switchedGuerrilla
+    func text(_ l: L10n) -> String {
+        switch self {
+        case .none: return ""
+        case .guerrilla: return l.sourceGuerrilla
+        case .mailtm: return l.sourceMailtm
+        case .switchedGuerrilla: return l.sourceSwitchedGuerrilla
         }
     }
 }
@@ -125,10 +167,10 @@ final class MailStore: ObservableObject {
     @Published var mails: [MailItem] = []
     @Published var history: [MailboxRecord] = []
     @Published var loading = false
-    @Published var statusText = "正在生成邮箱…"
+    @Published var status: MailStatus = .generating
     @Published var lastUpdated: Date?
     @Published var newMailIDs: Set<String> = []
-    @Published var sourceNote = ""
+    @Published var sourceNote: SourceNote = .none
 
     private var knownIDs: Set<String> = []
     private var firstLoadDone = false
@@ -141,7 +183,7 @@ final class MailStore: ObservableObject {
         loadHistory()
         if let cur = history.first(where: { !$0.expired }) {
             mailbox = cur
-            statusText = "已恢复上次邮箱"
+            status = .restored
         }
     }
 
@@ -180,7 +222,7 @@ final class MailStore: ObservableObject {
         firstLoadDone = false
         newMailIDs = []
         remember(rec)
-        statusText = rec.expired ? "该邮箱可能已过期" : "已切换邮箱"
+        status = rec.expired ? .switchedExpired : .switched
         await refresh()
     }
 
@@ -201,10 +243,10 @@ final class MailStore: ObservableObject {
                 let rec: MailboxRecord
                 if provider == "guerrilla" {
                     rec = try await guerrillaCreate(prefix: customPrefix)
-                    sourceNote = choice == .auto && provider != order.first ? "已切换备用源 Guerrilla" : "数据源：Guerrilla Mail"
+                    sourceNote = choice == .auto && provider != order.first ? .switchedGuerrilla : .guerrilla
                 } else {
                     rec = try await mailtmCreate(prefix: customPrefix)
-                    sourceNote = "数据源：mail.tm"
+                    sourceNote = .mailtm
                 }
                 mailbox = rec
                 mails = []
@@ -212,21 +254,21 @@ final class MailStore: ObservableObject {
                 firstLoadDone = false
                 newMailIDs = []
                 remember(rec)
-                statusText = "邮箱已生成，等待邮件…"
+                status = .generatedWaiting
                 await refresh()
                 return
             } catch {
-                lastError = provider == "guerrilla" ? "Guerrilla 连接失败" : "mail.tm 连接失败"
+                lastError = provider == "guerrilla" ? "Guerrilla" : "mail.tm"
                 continue
             }
         }
-        statusText = lastError.isEmpty ? "生成失败，请重试" : "\(lastError)，请检查网络后重试"
+        status = lastError.isEmpty ? .generateFailed : .providerFailedRetry(lastError)
     }
 
     func setCustomPrefix(_ prefix: String) async {
         guard let box = mailbox else { return }
         let clean = prefix.lowercased().filter { $0.isLetter || $0.isNumber || $0 == "." || $0 == "_" || $0 == "-" }
-        guard clean.count >= 3 else { statusText = "前缀至少 3 位字母/数字"; return }
+        guard clean.count >= 3 else { status = .prefixTooShort; return }
         loading = true
         defer { loading = false }
         if box.provider == "guerrilla" {
@@ -239,13 +281,13 @@ final class MailStore: ObservableObject {
                     mailbox = rec
                     mails = []; knownIDs = []; firstLoadDone = false; newMailIDs = []
                     remember(rec)
-                    statusText = "已改成自定义前缀"
+                    status = .customPrefixApplied
                     await refresh()
                     return
                 }
-                statusText = "改名失败，前缀可能被占用"
+                status = .renameTaken
             } catch {
-                statusText = "改名失败，请重试"
+                status = .renameRetry
             }
         } else {
             await generate(choice: .mailtm, customPrefix: clean)
@@ -285,7 +327,7 @@ final class MailStore: ObservableObject {
             return MailItem(
                 id: mid,
                 from: m["mail_from"] as? String ?? "",
-                subject: HTMLText.plain(m["mail_subject"] as? String ?? "(无主题)"),
+                subject: HTMLText.plain(m["mail_subject"] as? String ?? ""),
                 excerpt: HTMLText.plain(m["mail_excerpt"] as? String ?? ""),
                 dateText: m["mail_date"] as? String ?? "",
                 timestamp: (m["mail_timestamp"] as? NSNumber)?.doubleValue ?? 0,
@@ -330,7 +372,7 @@ final class MailStore: ObservableObject {
             return MailItem(
                 id: mid,
                 from: from,
-                subject: m["subject"] as? String ?? "(无主题)",
+                subject: m["subject"] as? String ?? "",
                 excerpt: m["intro"] as? String ?? "",
                 dateText: String((m["createdAt"] as? String ?? "").prefix(16)).replacingOccurrences(of: "T", with: " "),
                 timestamp: 0,
@@ -380,12 +422,12 @@ final class MailStore: ObservableObject {
             firstLoadDone = true
             lastUpdated = Date()
             if box.expired {
-                statusText = "邮箱可能已过期，建议换一个"
+                status = .expiredSuggestNew
             } else {
-                statusText = mails.isEmpty ? "收件箱为空，等待邮件…" : "共 \(mails.count) 封邮件"
+                status = mails.isEmpty ? .inboxEmpty : .mailCount(mails.count)
             }
         } catch {
-            statusText = "刷新失败，网络或数据源异常"
+            status = .refreshFailed
         }
     }
 
@@ -407,7 +449,7 @@ final class MailStore: ObservableObject {
                 mails[idx].bodyLoaded = true
             }
         } catch {
-            it.body = item.excerpt.isEmpty ? "正文加载失败，下拉刷新后重试。" : item.excerpt
+            it.body = item.excerpt
         }
         return it
     }

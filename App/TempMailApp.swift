@@ -2,11 +2,11 @@ import SwiftUI
 
 enum ThemeMode: String, CaseIterable {
     case system, light, dark
-    var label: String {
+    func label(_ l: L10n) -> String {
         switch self {
-        case .system: return "跟随系统"
-        case .light: return "浅色"
-        case .dark: return "深色"
+        case .system: return l.followSystem
+        case .light: return l.light
+        case .dark: return l.dark
         }
     }
     var icon: String {
@@ -27,11 +27,13 @@ enum ThemeMode: String, CaseIterable {
 
 @main struct TempMailApp: App {
     @StateObject private var store = MailStore()
+    @StateObject private var language = LanguageManager()
     @AppStorage("themeMode") private var themeMode: ThemeMode = .system
     var body: some Scene {
         WindowGroup {
             ContentView()
                 .environmentObject(store)
+                .environmentObject(language)
                 .preferredColorScheme(themeMode.colorScheme)
         }
     }
